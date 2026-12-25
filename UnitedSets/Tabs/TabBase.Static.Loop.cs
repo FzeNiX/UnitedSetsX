@@ -10,25 +10,34 @@ partial class TabBase
     {
         while (true)
         {
-            do
-                Thread.Sleep(500);
-            while (!UnitedSetsApp.Current.SetWindows.ToArray().Any(w => w.Win32Window.IsVisible));
-
+            Thread.Sleep(500);
             try
             {
-				foreach (var tab in AllTabs.ToArray())
+                if (UnitedSetsApp.Current.SetWindows.ToArray().Any(w => w.Win32Window.IsVisible))
                 {
-					if (tab.IsDisposed)
-						AllTabs.Remove(tab);
-					else
-						tab.UpdateStatusLoop();
+                    foreach (var tab in AllTabs.ToArray())
+                    {
+                        try
+                        {
+                            if (tab.IsDisposed)
+                                AllTabs.Remove(tab);
+                            else
+                                tab.UpdateStatusLoop();
+                        }
+                        catch (Exception ex)
+                        {
+                            // one misbehaving window must not stop the updates of the others
+                            Debug.WriteLine($"[United Sets Update Status Loop] {ex}");
+                        }
+                    }
+                    OnUpdateStatusLoopComplete?.Invoke();
                 }
-                OnUpdateStatusLoopComplete?.Invoke();
-                Helpers.CrashRecovery.Save(UnitedSetsApp.Current.AllTabs);
+                // also when no set is open: the list on disk must not keep windows that were released
+                Helpers.CrashRecovery.Save(UnitedSetsApp.Current.AllHostedTabs);
             }
-            catch
+            catch (Exception ex)
             {
-                Debug.WriteLine("[United Sets Update Status Loop] Exception Occured");
+                Debug.WriteLine($"[United Sets Update Status Loop] {ex}");
             }
         }
     }

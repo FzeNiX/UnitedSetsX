@@ -90,6 +90,11 @@ public sealed partial class MainWindow : NativeHelperWindow
     }
 
     /// <summary>
+    /// Whether tabs can (still) be added: the window is not closed, nor being closed
+    /// </summary>
+    internal bool CanReceiveTabs => !isClosing && !IsClosed;
+
+    /// <summary>
     /// The window has been closed: nothing may be done with it anymore
     /// </summary>
     public bool IsClosed { get; private set; }

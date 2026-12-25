@@ -10,7 +10,6 @@ public sealed partial class MainWindow
     private partial void TabSelectionChanged();
 
     #region Tabs Dragging
-    private partial void OnDropOverCell(EmptyCell cell, nint hwnd);
     #endregion
 
     #endregion

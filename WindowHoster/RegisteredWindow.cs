@@ -59,8 +59,24 @@ public partial class RegisteredWindow : INotifyPropertyChanged
     /// <summary>
     /// The user drags this window by its title bar and the host follows (see <see cref="HostDragRequested"/>)
     /// </summary>
-    public bool IsDraggingHost => draggingHost;
+    public bool IsDraggingHost => draggingHost || resizingHost;
     volatile bool draggingHost;
+    /// <summary>
+    /// Raised (on the hook thread) while the user resizes a hosted window by its border. The invisible resize borders
+    /// of a hosted window cover those of the host, so this is what happens when the user tries to resize the host.
+    /// The window is not put back while that lasts: the host should be resized with it.
+    /// </summary>
+    public static event Action<RegisteredWindow, nint, HostedWindowResize>? HostResizeRequested;
+    volatile bool resizingHost;
+    /// <summary>The visible frame of the window when the user pressed its title bar or border</summary>
+    System.Drawing.Rectangle userMoveStartFrame;
+
+    void RequestHostResize(RegisteredWindowController controller, System.Drawing.Rectangle bounds)
+    {
+        var first = !resizingHost;
+        resizingHost = true;
+        HostResizeRequested?.Invoke(this, controller.ParentHandle, new(first, userMoveStartFrame, userMoveSizeStartBounds, bounds));
+    }
     nint draggingHostHandle;
     /// <summary>
     /// Raised (on the hook thread) when a hosted window gets minimized or maximized by itself,
@@ -125,6 +141,12 @@ public partial class RegisteredWindow : INotifyPropertyChanged
                     if (!WinEvents.IsWindowItself(idObject, idChild)) return;
                     if (CurrentController is not { } controller) return;
                     userMoveSizeStartBounds = Window.Bounds;
+                    userMoveStartCursor = WinWrapper.Input.Cursor.Position;
+                    // on the title bar, not on a border
+                    var frame = RegisteredWindowController.GetFrameBounds((Windows.Win32.Foundation.HWND)Window.Handle);
+                    userMoveStartFrame = frame ?? userMoveSizeStartBounds;
+                    draggingSnappedWindow = frame is { } f && System.Drawing.Rectangle.Inflate(f, -4, -4).Contains(userMoveStartCursor) &&
+                        WindowPlacementHelper.IsArranged(Window.Handle);
                     IsUserMovingOrResizing = true;
                     UserMoveStarting?.Invoke(this, controller.ParentHandle);
                 }
@@ -146,6 +168,13 @@ public partial class RegisteredWindow : INotifyPropertyChanged
                         UserMoveEnded?.Invoke(this, controller.ParentHandle);
                     if (!IsUserMovingOrResizing) return;
                     IsUserMovingOrResizing = false;
+                    if (resizingHost)
+                    {
+                        // the final size, then the window is fitted in the host again
+                        if (CurrentController is { } resized)
+                            RequestHostResize(resized, Window.Bounds);
+                        resizingHost = false;
+                    }
                     // the user resized the window by its border (or dragged it while detaching is disabled):
                     // put it back to where it belongs
                     CurrentController?.QueueUpdatePosition(resetCorrections: true);
@@ -182,6 +211,12 @@ public partial class RegisteredWindow : INotifyPropertyChanged
     WinEventsRegistrationParameters registeredWindowClosedEvent, registeredPosSizeChangedEvent,
         registeredWindowShownEvent, registeredMoveSizeStartEvent, registeredMoveSizeEndEvent;
     System.Drawing.Rectangle userMoveSizeStartBounds;
+    System.Drawing.Point userMoveStartCursor;
+    /// <summary>
+    /// The user grabbed the title bar of a window that Windows considers snapped (it stays so after it is put back in
+    /// the host): Windows gives it its size from before the snap back as soon as it is dragged.
+    /// </summary>
+    bool draggingSnappedWindow;
     /// <summary>
     /// Whether the user is currently in the move/size modal loop of the window (dragging its title bar or border)
     /// </summary>
@@ -199,7 +234,7 @@ public partial class RegisteredWindow : INotifyPropertyChanged
             // put in place when the drag ends (restoring a maximized hidden window would show it)
             return;
         var bounds = Window.Bounds;
-        if (bounds == controller.LatestRequestedRect)
+        if (bounds == controller.LatestRequestedRect && !resizingHost)
             // same position
             return;
         if (Window.IsMinimizedReliable() || Window.IsMaximizedReliable())
@@ -217,6 +252,16 @@ public partial class RegisteredWindow : INotifyPropertyChanged
             // Only when the user drags the window (title bar), not when they resize it by the border
             var start = userMoveSizeStartBounds;
             var isMove = bounds.Size == start.Size && bounds.Location != start.Location;
+            if (!isMove && draggingSnappedWindow && !WindowPlacementHelper.IsArranged(Window.Handle))
+            {
+                // Dragged out of its snapped position. The size change looked like the user resizing it, and the
+                // host did not follow. It moved by as much as the mouse did, not counting the jump of the restore.
+                isMove = true;
+                var cursor = WinWrapper.Input.Cursor.Position;
+                start.Location = new(
+                    bounds.X - (cursor.X - userMoveStartCursor.X),
+                    bounds.Y - (cursor.Y - userMoveStartCursor.Y));
+            }
             if (isMove)
             {
                 switch (UserMoveActionChooser(Window))
@@ -234,7 +279,9 @@ public partial class RegisteredWindow : INotifyPropertyChanged
                         return;
                 }
             }
-            // otherwise wait for the user to finish (move size end will put it back)
+            if (resizingHost || bounds.Size != start.Size)
+                RequestHostResize(controller, bounds);
+            // the user has not finished: move size end will put it back
             return;
         }
         // The window moved or resized itself (or another program moved it): put it back.
@@ -258,6 +305,16 @@ public partial class RegisteredWindow : INotifyPropertyChanged
     /// Every valid registered window (used to keep the hidden windows of a host sized like the visible one)
     /// </summary>
     internal static readonly System.Collections.Concurrent.ConcurrentDictionary<RegisteredWindow, byte> AllRegistered = new();
+    /// <summary>
+    /// The extended styles a hosted window had before it was hosted, or <c>null</c> if it is not hosted
+    /// </summary>
+    public static uint? GetOriginalExStyle(nint hwnd)
+    {
+        foreach (var (window, _) in AllRegistered)
+            if (window.Window.Handle == hwnd)
+                return (uint)window.InitalStylingState.ExStyles;
+        return null;
+    }
     /// <summary>
     /// The host window this window was last shown in
     /// </summary>
@@ -341,6 +398,8 @@ public partial class RegisteredWindow : INotifyPropertyChanged
             SetTransitionsDisabled(WindowToHost, false);
             WindowToHost.IsResizable = InitalStylingState.IsResizable;
             WindowToHost.IsVisible = true;
+            // Now, not later: if the window goes to another set right away, that set removes the button again
+            TaskbarButton.Restore(WindowToHost.Handle);
 
             WindowToHost.Focus();
             WindowToHost.Redraw();
@@ -399,6 +458,15 @@ partial class RegisteredWindow
             Windows.Win32.Graphics.Dwm.DWMWINDOWATTRIBUTE.DWMWA_TRANSITIONS_FORCEDISABLED, &value, (uint)sizeof(Windows.Win32.Foundation.BOOL));
     }
 }
+/// <summary>
+/// The user resizes a hosted window by its border (screen pixels)
+/// </summary>
+/// <param name="IsFirst">The first change since the border was pressed</param>
+/// <param name="StartFrame">The visible frame of the window when the border was pressed</param>
+/// <param name="StartBounds">The window rectangle when the border was pressed</param>
+/// <param name="Bounds">The window rectangle now</param>
+public readonly record struct HostedWindowResize(bool IsFirst, System.Drawing.Rectangle StartFrame,
+    System.Drawing.Rectangle StartBounds, System.Drawing.Rectangle Bounds);
 /// <summary>
 /// What happens when the user drags a hosted window by its own title bar
 /// </summary>

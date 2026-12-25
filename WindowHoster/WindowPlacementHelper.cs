@@ -1,3 +1,4 @@
+using System;
 using System.Runtime.InteropServices;
 
 namespace WindowHoster;
@@ -22,6 +23,17 @@ static class WindowPlacementHelper
         if ((style & (WS_MAXIMIZE | WS_MINIMIZE)) != 0)
             SetWindowLongPtr(hwnd, GWL_STYLE, (nint)(style & ~(WS_MAXIMIZE | WS_MINIMIZE)));
     }
+
+    /// <summary>
+    /// Whether Windows snapped the window (Aero Snap, snap layouts)
+    /// </summary>
+    public static bool IsArranged(nint hwnd)
+    {
+        try { return IsWindowArranged(hwnd); }
+        // not available before Windows 10 version 1903
+        catch (EntryPointNotFoundException) { return false; }
+    }
+    [DllImport("user32.dll")] static extern bool IsWindowArranged(nint hwnd);
 
     [StructLayout(LayoutKind.Sequential)]
     struct POINT { public int X, Y; }

@@ -102,13 +102,27 @@ public partial class UnitedSetsDragRegion : Grid
                 (int)Math.Round(r.Width * scale),
                 (int)Math.Round(r.Height * scale)
             );
+            var area = GetRect(this, root);
+            // The top edge of the window, to resize it: the tabs and the drag region took all of it but one pixel
+            var border = area.Y < TopBorderHeight ? GetTopBorder(area, scale) : null;
+            var top = border is { } b ? b.Y + b.Height : int.MinValue;
+            RectInt32 BelowBorder(RectInt32 r)
+            {
+                var bottom = r.Y + r.Height;
+                if (r.Y >= top) return r;
+                return r with { Y = Math.Min(top, bottom), Height = Math.Max(0, bottom - top) };
+            }
+            if (border is { } topBorder)
+                current.SetRegionRects(NonClientRegionKind.TopBorder, [ToClient(topBorder)]);
+            else
+                current.ClearRegionRects(NonClientRegionKind.TopBorder);
             current.SetRegionRects(NonClientRegionKind.Caption,
-                [ToClient(GetRect(this, root))]
+                [ToClient(BelowBorder(area))]
             );
             List<RectInt32> passthrough = [];
             List<(RectInt32, NonClientRegionKind)> custom = [];
             GetClickableRectangles(this, root, passthrough, custom);
-            current.SetRegionRects(NonClientRegionKind.Passthrough, passthrough.Select(ToClient).ToArray());
+            current.SetRegionRects(NonClientRegionKind.Passthrough, passthrough.Select(r => ToClient(BelowBorder(r))).ToArray());
             foreach (var (rect, kind) in custom)
                 current.SetRegionRects(kind, [ToClient(rect)]);
         }
@@ -116,6 +130,23 @@ public partial class UnitedSetsDragRegion : Grid
         {
             current = null;
         }
+    }
+    /// <summary>Height of the top resize border (the empty space above the tabs)</summary>
+    const int TopBorderHeight = 4;
+    /// <returns>
+    /// The top resize border, or null if the window can't be resized: maximized (dragging the very top of the
+    /// screen must still restore it), full screen...
+    /// </returns>
+    RectInt32? GetTopBorder(RectInt32 area, double scale)
+    {
+        var window = Microsoft.UI.Windowing.AppWindow.GetFromWindowId(XamlRoot.ContentIslandEnvironment.AppWindowId);
+        if (window?.Presenter is not Microsoft.UI.Windowing.OverlappedPresenter
+            { IsResizable: true, State: Microsoft.UI.Windowing.OverlappedPresenterState.Restored })
+            return null;
+        // the minimize/maximize/close buttons are not part of it
+        var left = (int)Math.Ceiling(window.TitleBar.LeftInset / scale);
+        var right = (int)Math.Ceiling(window.TitleBar.RightInset / scale);
+        return new(area.X + left, 0, Math.Max(0, area.Width - left - right), TopBorderHeight);
     }
     static void GetClickableRectangles(UIElement element, UIElement relativeTo, List<RectInt32> passthrough, List<(RectInt32, NonClientRegionKind)> custom)
     {

@@ -80,7 +80,7 @@ public partial class App : Application
             if (!CLI.GetFlag("background"))
                 // started by the user (not at sign in): say where it went
                 TrayIconService.ShowBalloon($"{UnitedSets.Apps.Constants.AppName} is running",
-                    "Hold Shift and drag a window onto another window to group them. Use the tray icon to open a set or exit.");
+                    WindowDragToGroupService.GetUsageHint() + "Use the tray icon to open a set or exit.");
             return;
         }
         //DebugRedir.Listen();
@@ -141,6 +141,9 @@ public partial class App : Application
         {
             var window = new MainWindow();
             window.Activate();
+            // Only here: this used to run for the first window opened whenever no set was open, so the
+            // applications of the command line were added again to unrelated sets later on.
+            window.DispatcherQueue.TryEnqueue(() => UnitedSetsApp.Current.HandleCLICmds(window));
         } else
         {
             UnitedSetsApp.Current.MainWindow.Activate();

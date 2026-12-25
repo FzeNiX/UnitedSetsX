@@ -53,6 +53,8 @@ partial class MainWindow
     /// </summary>
     internal void SetDropHover(bool hovering)
     {
+        // the set may close while a window is dragged over it (e.g. the window was its last tab)
+        if (IsClosed) return;
         if (hovering) HoverIndicator.TransitionToHoverState();
         else HoverIndicator.TransitionToNotHoverState();
     }

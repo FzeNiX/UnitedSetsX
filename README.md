@@ -46,10 +46,12 @@ Requirements: Windows 10 version 1809 or later, or Windows 11 (x64).
 | Group two windows | Hold <kbd>Shift</kbd> and drag a window by its title bar onto another window |
 | Add a window to a set | Hold <kbd>Shift</kbd> and drag it onto the set, or use **+** › *Add Window* |
 | Move a tab to another set | Drag the tab onto the other set's tab bar |
-| Release a window | Drag its tab out of the tab bar, or drag the window by its own title bar |
+| Move the whole set | Drag the tab bar, or the title bar of a tabbed window |
+| Release a window | Drag its tab out of the tab bar, or hold <kbd>Shift</kbd> and drag the window by its own title bar |
 | Next / previous tab | <kbd>Win</kbd> + <kbd>`</kbd> / <kbd>Win</kbd> + <kbd>Shift</kbd> + <kbd>`</kbd> |
 | Tab options (title, crop, borderless...) | Right click or double click the tab |
-| New empty set | Left click the tray icon, or **+** › *New Set Window* |
+| New empty set | Right click the tray icon › *New set window*, or **+** › *New Set Window* |
+| Bring the last set to the front | Left click the tray icon (opens the settings when no set is open) |
 | Settings / Exit | Right click the tray icon |
 
 Everything (grouping key, what closing a set does, taskbar thumbnails, start with Windows, layout, backdrop...) can be

@@ -55,6 +55,10 @@ partial class UnitedSetsApp : INotifyPropertyChanged
     /// Every tab of every set window.
     /// </summary>
     public IEnumerable<TabBase> AllTabs => SetWindows.ToArray().SelectMany(w => w.Tabs.ToArray());
+    /// <summary>
+    /// Every tab that hosts windows: <see cref="AllTabs"/> and the tabs set aside (their windows are hidden too).
+    /// </summary>
+    public IEnumerable<TabBase> AllHostedTabs => AllTabs.Concat(HiddenTabs.ToArray().SelectMany(g => g.Tabs.ToArray()));
     public event PropertyChangedEventHandler? PropertyChanged;
     public void RegisterUnitedSetsWindow(WindowEx window)
     {
@@ -106,6 +110,15 @@ partial class UnitedSetsApp : INotifyPropertyChanged
             SetWindows.FirstOrDefault(w => w.Win32Window.Handle == host)?.StartRideAlong(window, windowStart);
         RegisteredWindow.HostDragEnded += (window, host) =>
             SetWindows.FirstOrDefault(w => w.Win32Window.Handle == host)?.EndRideAlong(window);
+        // a tabbed window is resized by its border (which covers the border of the set)
+        RegisteredWindow.HostResizeRequested += (_, host, resize) =>
+            SetWindows.FirstOrDefault(w => w.Win32Window.Handle == host)?.ResizeAlong(resize);
+        // static event: subscribed once for the whole app (not by a set window, which can be closed and opened again)
+        Cells.Data.EmptyCell.ValidDrop += async (cell, hwnd) =>
+        {
+            try { await MainWindow.DropWindowIntoCellAsync(cell, WindowEx.FromWindowHandle(hwnd)); }
+            catch (Exception ex) { CrashLog.Write("Dropping a window into a cell", ex); }
+        };
         WindowDragToGroupService.Start();
         HotkeyService.Start();
         TrayIconService.Start();
@@ -122,15 +135,22 @@ partial class UnitedSetsApp : INotifyPropertyChanged
     /// </summary>
     public async void ExitReleasingAllWindows()
     {
+        // a problem with one window must not keep the others hidden, or prevent the app from exiting
+        static async Task Release(TabBase tab)
+        {
+            try { await tab.DetachAndDisposeAsync(); }
+            catch (Exception ex) { CrashLog.Write("Releasing a window (exit)", ex); }
+        }
         foreach (var window in SetWindows.ToArray())
             foreach (var tab in window.Tabs.ToArray())
             {
-                window.Tabs.Remove(tab);
-                await tab.DetachAndDisposeAsync();
+                try { window.Tabs.Remove(tab); }
+                catch (Exception ex) { CrashLog.Write("Removing a tab (exit)", ex); }
+                await Release(tab);
             }
         foreach (var group in HiddenTabs.ToArray())
             foreach (var tab in group.Tabs.ToArray())
-                await tab.DetachAndDisposeAsync();
+                await Release(tab);
         await Suicide();
     }
     public void UnregisterSetWindow(MainWindow window)
@@ -248,6 +268,8 @@ partial class UnitedSetsApp : INotifyPropertyChanged
         HotkeyService.Stop();
         TrayIconService.Stop();
         await Task.Delay(300);
+        // the released windows don't need to be recovered on the next start
+        CrashRecovery.Save(AllHostedTabs);
         Debug.WriteLine("Cleanish exit");
         Environment.Exit(0);
     }
@@ -277,7 +299,15 @@ partial class UnitedSetsApp : INotifyPropertyChanged
             var procs = System.Diagnostics.Process.GetProcesses().Where(p => p.ProcessName.Equals(itm, StringComparison.OrdinalIgnoreCase)).ToList();
             foreach (var proc in procs)
             {
-                if (proc.HasExited || proc.MainWindowHandle == 0) continue;
+                try
+                {
+                    if (proc.HasExited || proc.MainWindowHandle == 0) continue;
+                }
+                catch (Win32Exception)
+                {
+                    // running as administrator: can't be grouped
+                    continue;
+                }
                 // hide the window until its tab is selected (it used to stay floating on the desktop)
                 if (WindowHostTab.Create(WindowEx.FromWindowHandle(proc.MainWindowHandle), shouldBeHidden: true) is { } tab)
                 {
@@ -297,9 +327,24 @@ partial class UnitedSetsApp : INotifyPropertyChanged
     {
         target ??= MainWindow;
         target.Win32Window.Minimize();
-        await AddTabPopup.ShowAsync();
-        target.Win32Window.Restore();
-        var result = AddTabPopup.Result;
+        WindowEx result;
+        try
+        {
+            await AddTabPopup.ShowAsync();
+            result = AddTabPopup.Result;
+        }
+        catch (Exception ex)
+        {
+            CrashLog.Write("Add window", ex);
+            return;
+        }
+        finally
+        {
+            if (!target.IsClosed)
+                target.Win32Window.Restore();
+        }
+        // closed in the mean time (e.g. the window of its last tab was closed)
+        if (!target.CanReceiveTabs) return;
         if (WindowHostTab.Create(result) is { } tab)
         {
             target.Tabs.Add(tab);

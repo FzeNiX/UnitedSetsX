@@ -33,9 +33,6 @@ public sealed partial class MainWindow
         await UnitedSetsApp.Current.Configuration.PersistantService.ImportSettings(res.FullFilename!);
     }
 
-    private partial void OnDropOverCell(EmptyCell cell, nint hwnd)
-        => _ = DropWindowIntoCellAsync(cell, WindowEx.FromWindowHandle(hwnd));
-
     /// <summary>
     /// Puts a window into an empty cell of a splitable tab, taking it out of its current tab first.
     /// </summary>
@@ -49,6 +46,9 @@ public sealed partial class MainWindow
             // owned by another United Sets process
             _ = window.Owner.SendMessage(
                 Constants.UnitedSetCommunicationChangeWindowOwnership, new(), window);
+        // the cell was split, filled or removed in the mean time: leave the window alone
+        // (registering it first left it half hosted, without a tab)
+        if (cell.Parent is not { } parent || parent.SubCells.IndexOf(cell) < 0) return;
         var r = PostProcessingRegisteredWindow.Register(window);
         if (r != null)
             cell.RegisterWindow(r);

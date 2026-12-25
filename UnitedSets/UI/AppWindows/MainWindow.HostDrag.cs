@@ -121,7 +121,7 @@ partial class MainWindow
         return false;
     }
 
-    static bool IsLeftButtonDown()
+    internal static bool IsLeftButtonDown()
     {
         // the primary button may be the right one
         var vk = GetSystemMetrics(23 /* SM_SWAPBUTTON */) != 0 ? 0x02 : 0x01;

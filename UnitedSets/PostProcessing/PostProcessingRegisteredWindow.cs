@@ -1,3 +1,4 @@
+using UnitedSets.Mvvm.Services;
 using WindowHoster;
 using WinWrapper.Input;
 
@@ -9,11 +10,14 @@ public static class PostProcessingRegisteredWindow
     {
         var r = RegisteredWindow.Register(window, shouldBeHidden);
         if (r is null) return null;
+        // Alt while adding a window removes its borders, unless Alt is the key used to group windows
+        var borderless = Keyboard.IsAltDown &&
+            UnitedSetsApp.Current.Settings.DragToGroupMode.Value is not DragToGroupModes.HoldAlt;
         var fn = Utils.GetOwnerProcessModuleFilename(window);
         if (fn is not null && UnitedSetsApp.Current.Configuration.MainConfiguration.
             DefaultWindowStylesData.TryGetValue(fn, out var saved))
         {
-            if ((saved.Borderless ?? false) || Keyboard.IsAltDown)
+            if ((saved.Borderless ?? false) || borderless)
                 r.Properties.BorderlessWindow = true;
             if (saved.CropEnabled ?? false)
                 r.Properties.ActivateCrop = true;
@@ -22,7 +26,7 @@ public static class PostProcessingRegisteredWindow
         }
         else
         {
-            r.Properties.BorderlessWindow = Keyboard.IsAltDown;
+            r.Properties.BorderlessWindow = borderless;
         }
         return r;
     }

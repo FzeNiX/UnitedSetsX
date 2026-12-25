@@ -8,7 +8,8 @@ partial class WindowHostTab
         {
             _Title = DefaultTitle;
             UIDispatcher?.TryEnqueue(() => InvokePropertyChanged(nameof(DefaultTitle)));
-            if (!string.IsNullOrWhiteSpace(CustomTitle))
+            // the tab shows the window's title unless the user gave it a name
+            if (string.IsNullOrWhiteSpace(CustomTitle))
                 UIDispatcher?.TryEnqueue(() => TitleChanged());
         }
         // the automatic color: look again every few seconds while the window is shown (its theme may change),

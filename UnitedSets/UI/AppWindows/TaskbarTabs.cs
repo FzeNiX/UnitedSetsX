@@ -53,8 +53,10 @@ sealed class TaskbarTabs : IDisposable
         this.owner = owner;
         ownerHwnd = owner.Win32Window.Handle;
         owner.Tabs.CollectionChanged += OnTabsChanged;
-        UnitedSetsApp.Current.Settings.TaskbarTabThumbnails.PropertyChanged += (_, _) => Sync();
+        UnitedSetsApp.Current.Settings.TaskbarTabThumbnails.PropertyChanged += OnSettingChanged;
     }
+
+    void OnSettingChanged(object? sender, PropertyChangedEventArgs e) => Sync();
 
     void OnTabsChanged(object? sender, NotifyCollectionChangedEventArgs e) => Sync();
 
@@ -288,6 +290,8 @@ sealed class TaskbarTabs : IDisposable
         if (disposed) return;
         disposed = true;
         owner.Tabs.CollectionChanged -= OnTabsChanged;
+        // the settings live as long as the app: they kept every closed set window in memory
+        UnitedSetsApp.Current.Settings.TaskbarTabThumbnails.PropertyChanged -= OnSettingChanged;
         if (compositeIcon != 0) DestroyIcon(compositeIcon);
         foreach (var (tab, proxy) in proxies.ToArray())
             RemoveProxy(tab, proxy);

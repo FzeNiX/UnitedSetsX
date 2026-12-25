@@ -14,23 +14,37 @@ namespace UnitedSets.UI.AppWindows;
 public sealed partial class MainWindow
 {
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    async Task RemoveDisposedTab()
+    void RemoveDisposedTab()
     {
-        foreach (var Tab in Tabs.CacheEnumerable())
+        // the collections belong to the UI thread
+        DispatcherQueue.TryEnqueue(() =>
         {
-            if (Tab.IsDisposed)
-                await UIRemoveFromCollectionAsync(Tabs, Tab);
-        }
-        foreach (var TabGroup in UnitedSetsApp.Current.HiddenTabs.CacheEnumerable())
-        {
-            foreach (var Tab in TabGroup.Tabs.CacheEnumerable())
+            if (IsClosed) return;
+            try
             {
-                if (Tab.IsDisposed)
-                    await UIRemoveFromCollectionAsync(TabGroup.Tabs, Tab);
+                var removed = false;
+                foreach (var tab in Tabs.CacheEnumerable())
+                    if (tab.IsDisposed)
+                        removed |= Tabs.Remove(tab);
+                if (removed)
+                    // Same as TabBase.DoRemoveTab, which can't do it anymore once the tab has left the set: when
+                    // this ran first, the empty set stayed open.
+                    CloseIfEmptyAfterTabMovedOut();
+                var hiddenTabs = UnitedSetsApp.Current.HiddenTabs;
+                foreach (var group in hiddenTabs.CacheEnumerable())
+                {
+                    foreach (var tab in group.Tabs.CacheEnumerable())
+                        if (tab.IsDisposed)
+                            group.Tabs.Remove(tab);
+                    if (group.Tabs.Count == 0)
+                        hiddenTabs.Remove(group);
+                }
             }
-            if (TabGroup.Tabs.Count == 0)
-                await UIRemoveFromCollectionAsync(UnitedSetsApp.Current.HiddenTabs, TabGroup);
-        }
+            catch (Exception ex)
+            {
+                Helpers.CrashLog.Write("Removing closed tabs", ex);
+            }
+        });
     }
 
 
@@ -52,6 +66,7 @@ public sealed partial class MainWindow
                         // don't activate the logic if we have any popups
                         DispatcherQueue.TryEnqueue(delegate
                         {
+                            if (IsClosed || Content?.XamlRoot is null) return;
                             var popups = VisualTreeHelper.GetOpenPopupsForXamlRoot(Content.XamlRoot);
                             if (popups.Count is 0)
                                 // attempt to activate it
@@ -70,6 +85,7 @@ public sealed partial class MainWindow
                             // don't activate the logic if we have any popups
                             DispatcherQueue.TryEnqueue(delegate
                             {
+                                if (IsClosed || Content?.XamlRoot is null) return;
                                 var popups = VisualTreeHelper.GetOpenPopupsForXamlRoot(Content.XamlRoot);
                                 if (popups.Count is 0)
                                     // attempt to activate it
@@ -81,11 +97,6 @@ public sealed partial class MainWindow
             }
         }
     }
-
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private Task UIRunAsync(Action action) => Task.Run(() => DispatcherQueue.TryEnqueue(() => action()));
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private Task UIRemoveFromCollectionAsync<T>(Collection<T> collection, T item) => UIRunAsync(() => collection.Remove(item));
 }
 static partial class Extension
 {

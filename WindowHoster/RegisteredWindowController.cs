@@ -268,7 +268,7 @@ public partial class RegisteredWindowController
         return areas;
     }
 
-    static unsafe Rectangle? GetFrameBounds(HWND hwnd)
+    internal static unsafe Rectangle? GetFrameBounds(HWND hwnd)
     {
         RECT frame;
         if (PInvoke.DwmGetWindowAttribute(hwnd, DWMWINDOWATTRIBUTE.DWMWA_EXTENDED_FRAME_BOUNDS, &frame, (uint)sizeof(RECT)).Failed &&

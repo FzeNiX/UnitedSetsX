@@ -46,6 +46,22 @@ static class WindowDragToGroupService
         WinEvents.RegisterGlobal(WinEventTypes.WindowMovedEnd, OnMoveSizeEnd);
     }
 
+    /// <summary>
+    /// How to group windows with the current settings (ends with a space), or an empty string if it's disabled
+    /// </summary>
+    public static string GetUsageHint() => Mode switch
+    {
+        DragToGroupModes.Disabled => "",
+        DragToGroupModes.WithoutKey => "Drag a window onto the title bar of another window to group them. ",
+        var mode => $"Hold {mode switch
+        {
+            DragToGroupModes.HoldCtrl => "Ctrl",
+            DragToGroupModes.HoldAlt => "Alt",
+            DragToGroupModes.HoldTab => "Tab",
+            _ => "Shift"
+        }} and drag a window onto another window to group them. "
+    };
+
     static DragToGroupModes Mode => UnitedSetsApp.Current.Settings.DragToGroupMode.Value;
 
     static void OnMoveSizeStart(WinEventTypes eventType, nint hwnd, int idObject, int idChild, uint idEventThread, uint dwmsEventTime)
@@ -104,6 +120,10 @@ static class WindowDragToGroupService
 
     static void AddToSet(MainWindow set, WindowEx window)
     {
+        if (!set.CanReceiveTabs)
+            // The set closed in the mean time: the window was its last tab, and was dropped back onto it.
+            // Adding it to the closed set threw, and the window was left without a tab.
+            set = UnitedSetsApp.Current.CreateNewSetWindow(window.Bounds);
         if (UnitedSetsApp.Current.FindTab(window.Handle) is { } existing)
         {
             // still a tab (moving windows is set to not detach them): just move the tab
@@ -116,6 +136,9 @@ static class WindowDragToGroupService
             set.SelectedTab = tab;
             set.Activate();
         }
+        else
+            // don't leave a new set without tabs behind
+            set.CloseIfEmptyAfterTabMovedOut();
     }
 
     /// <summary>
@@ -135,12 +158,22 @@ static class WindowDragToGroupService
             await targetTab.DetachAndDisposeAsync();
             return;
         }
-        var set = UnitedSetsApp.Current.CreateNewSetWindow(maximized ? null : bounds);
-        set.Tabs.Add(targetTab);
-        set.Tabs.Add(droppedTab);
-        set.SelectedTab = droppedTab;
-        if (maximized)
-            set.Maximize();
+        try
+        {
+            var set = UnitedSetsApp.Current.CreateNewSetWindow(maximized ? null : bounds);
+            set.Tabs.Add(targetTab);
+            set.Tabs.Add(droppedTab);
+            set.SelectedTab = droppedTab;
+            if (maximized)
+                set.Maximize();
+        }
+        catch
+        {
+            // the target window is hidden at this point: don't lose it
+            await targetTab.DetachAndDisposeAsync();
+            await droppedTab.DetachAndDisposeAsync();
+            throw;
+        }
     }
 
     static void EnsureTimer()
@@ -152,7 +185,7 @@ static class WindowDragToGroupService
         {
             try
             {
-                if (!dragged.IsValid || !Cursor.IsLeftButtonDown)
+                if (!dragged.IsValid || !MainWindow.IsLeftButtonDown())
                 {
                     // the drag ended without us noticing (e.g. the window was destroyed)
                     timer.Stop();
@@ -182,9 +215,10 @@ static class WindowDragToGroupService
         var cell = target?.Cell;
         if (set != hoverSet)
         {
-            hoverSet?.SetDropHover(false);
-            set?.SetDropHover(true);
+            var previous = hoverSet;
             hoverSet = set;
+            previous?.SetDropHover(false);
+            set?.SetDropHover(true);
         }
         if (cell != hoverCell)
         {

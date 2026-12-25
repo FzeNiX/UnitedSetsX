@@ -15,6 +15,8 @@
         <EnableMsixTooling>true</EnableMsixTooling>
         <Nullable>Enable</Nullable>
         <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+        <!-- Program.cs is the entry point -->
+        <DefineConstants>$(DefineConstants);DISABLE_XAML_GENERATED_MAIN</DefineConstants>
         <GenerateTemporaryStoreCertificate>True</GenerateTemporaryStoreCertificate>
         <AppxPackageDir>..\AppPackages\</AppxPackageDir>
         <GenerateAppInstallerFile>False</GenerateAppInstallerFile>
@@ -183,6 +185,16 @@
         <ItemGroup>
             <AppxPackagePayload Remove="@(AppxPackagePayload)" Condition="!Exists('%(FullPath)')" />
         </ItemGroup>
+    </Target>
+    <!--
+        The process that gives the tabbed windows back when the app is killed (Helpers\RecoveryWatcher.cs) is the same
+        program started from a copy of its launcher: with its own name, it is not killed together with the app.
+    -->
+    <Target Name="CopyRecoveryLauncher" AfterTargets="Build" Condition="Exists('$(OutDir)$(AssemblyName).exe')">
+        <Copy SourceFiles="$(OutDir)$(AssemblyName).exe" DestinationFiles="$(OutDir)$(AssemblyName).Recovery.exe" SkipUnchangedFiles="true" />
+    </Target>
+    <Target Name="PublishRecoveryLauncher" AfterTargets="Publish" Condition="Exists('$(PublishDir)$(AssemblyName).exe')">
+        <Copy SourceFiles="$(PublishDir)$(AssemblyName).exe" DestinationFiles="$(PublishDir)$(AssemblyName).Recovery.exe" SkipUnchangedFiles="true" />
     </Target>
     <Choose>
         <When Condition="'$(Configuration)'=='DebugUnpackaged'">

@@ -2,13 +2,15 @@ using System.IO;
 using System.Runtime.InteropServices;
 using UnitedSets.Configurations;
 using UnitedSets.Tabs;
+using WindowHoster;
 
 namespace UnitedSets.Helpers;
 
 /// <summary>
 /// Windows in unselected tabs are hidden. If United Sets crashes or is killed, they would stay hidden forever
-/// (the user would "lose" them). This keeps a list of hosted windows on disk and shows the ones that are
-/// still hidden on the next start, and tries to release every window when a crash happens.
+/// (the user would "lose" them), and none would have a taskbar button. This keeps a list of hosted windows on disk to
+/// give them back: right after United Sets ended (see <see cref="RecoveryWatcher"/>), or on the next start.
+/// It also tries to release every window when a crash happens.
 /// </summary>
 static class CrashRecovery
 {
@@ -26,7 +28,7 @@ static class CrashRecovery
                 .Where(t => !t.IsDisposed)
                 .SelectMany(t => t.Windows)
                 .Where(w => w.IsValid)
-                .Select(w => $"{(long)w.Handle},{w.OwnerProcess.Id}")
+                .Select(w => $"{(long)w.Handle},{w.OwnerProcess.Id},{RegisteredWindow.GetOriginalExStyle(w.Handle)}")
                 .Distinct()
                 .Order();
             var text = string.Join(Environment.NewLine, lines);
@@ -34,6 +36,8 @@ static class CrashRecovery
             Directory.CreateDirectory(USConfig.AppDataPath);
             File.WriteAllText(FilePath, text);
             lastWritten = text;
+            if (text.Length > 0)
+                RecoveryWatcher.EnsureStarted();
         }
         catch (Exception ex)
         {
@@ -42,28 +46,26 @@ static class CrashRecovery
     }
 
     /// <summary>
-    /// Shows windows that were hosted when United Sets exited unexpectedly and are still hidden.
+    /// Gives back the windows that were hosted when United Sets exited unexpectedly: shows them if they are hidden,
+    /// and restores their taskbar button.
     /// </summary>
-    /// <returns>The number of windows recovered</returns>
-    public static int RecoverOrphanedWindows()
+    public static void RecoverOrphanedWindows()
     {
-        var recovered = 0;
         try
         {
-            if (!File.Exists(FilePath)) return 0;
+            if (!File.Exists(FilePath)) return;
             foreach (var line in File.ReadAllLines(FilePath))
             {
                 var parts = line.Split(',');
-                if (parts.Length != 2 || !long.TryParse(parts[0], out var hwndValue) || !uint.TryParse(parts[1], out var pid))
+                // (lists written by older versions don't have the styles)
+                if (parts.Length < 2 || !long.TryParse(parts[0], out var hwndValue) || !uint.TryParse(parts[1], out var pid))
                     continue;
                 var hwnd = (nint)hwndValue;
                 if (!IsWindow(hwnd)) continue;
                 // window handles can be reused: make sure it's still the same process
                 GetWindowThreadProcessId(hwnd, out var currentPid);
                 if (currentPid != pid) continue;
-                if (IsWindowVisible(hwnd)) continue;
-                ShowWindow(hwnd, SW_SHOW);
-                recovered++;
+                GiveBack(hwnd, parts.Length > 2 && uint.TryParse(parts[2], out var exStyle) ? exStyle : null);
             }
             File.Delete(FilePath);
         }
@@ -71,7 +73,22 @@ static class CrashRecovery
         {
             CrashLog.Write("Recovering hosted windows", ex);
         }
-        return recovered;
+    }
+
+    static void GiveBack(nint hwnd, uint? originalExStyle)
+    {
+        if (originalExStyle is { } original)
+        {
+            // whether the window has a taskbar button (changed while it was hosted)
+            const long mask = WS_EX_APPWINDOW | WS_EX_TOOLWINDOW;
+            var current = (long)GetWindowLongPtr(hwnd, GWL_EXSTYLE);
+            var restored = (current & ~mask) | (original & mask);
+            if (restored != current)
+                SetWindowLongPtr(hwnd, GWL_EXSTYLE, (nint)restored);
+        }
+        if (!IsWindowVisible(hwnd))
+            ShowWindow(hwnd, SW_SHOW);
+        TaskbarButton.Restore(hwnd);
     }
 
     /// <summary>
@@ -81,19 +98,27 @@ static class CrashRecovery
     {
         try
         {
-            foreach (var tab in UnitedSetsApp.Current.AllTabs)
+            foreach (var tab in UnitedSetsApp.Current.AllHostedTabs)
                 foreach (var w in tab.Windows)
                 {
-                    var window = w;
-                    if (!window.IsValid) continue;
-                    window.Owner = default;
-                    window.IsVisible = true;
+                    try
+                    {
+                        var window = w;
+                        if (!window.IsValid) continue;
+                        var originalExStyle = RegisteredWindow.GetOriginalExStyle(window.Handle);
+                        window.Owner = default;
+                        GiveBack(window.Handle, originalExStyle);
+                    }
+                    catch { }
                 }
         }
         catch { }
     }
 
-    const int SW_SHOW = 5;
+    const int SW_SHOW = 5, GWL_EXSTYLE = -20;
+    const long WS_EX_TOOLWINDOW = 0x80, WS_EX_APPWINDOW = 0x40000;
+    [DllImport("user32.dll", EntryPoint = "GetWindowLongPtrW")] static extern nint GetWindowLongPtr(nint hwnd, int index);
+    [DllImport("user32.dll", EntryPoint = "SetWindowLongPtrW")] static extern nint SetWindowLongPtr(nint hwnd, int index, nint value);
     [DllImport("user32.dll")] static extern bool IsWindow(nint hwnd);
     [DllImport("user32.dll")] static extern bool IsWindowVisible(nint hwnd);
     [DllImport("user32.dll")] static extern bool ShowWindow(nint hwnd, int cmd);

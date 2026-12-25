@@ -256,7 +256,9 @@ public class PreservedTabDataService
 
             foreach (var start_arg in starts.items)
             {
-                await ApplyFinalStartData(starts, start_arg);
+                // one application that can't be restored must not prevent the others from being restored
+                try { await ApplyFinalStartData(starts, start_arg); }
+                catch (Exception e) { LogCfgError($"Could not restore {start_arg.startInfo?.FileName}", e); }
             }
 
         }
@@ -268,12 +270,21 @@ public class PreservedTabDataService
     }
 
 
-    private static async Task LaunchAndWaitForProccesses(StartingResults starts)
+    private async Task LaunchAndWaitForProccesses(StartingResults starts)
     {
         foreach (var start_arg in starts.items)
         {
+            try { await Launch(start_arg); }
+            // e.g. the application was uninstalled or moved
+            catch (Exception e) { LogCfgError($"Could not start {start_arg.startInfo?.FileName}", e); }
+        }
+        var maxExtra = starts.items.Max(a => a.ExtraWaitMS) ?? 0;
+        await Task.Delay(3000 + maxExtra);//right now we wait for everything to start to do things in order, may change later
+
+        static async Task Launch(StartingResults.StartItem start_arg)
+        {
             if (String.IsNullOrWhiteSpace(start_arg.startInfo?.FileName))
-                continue;
+                return;
             if (start_arg.startInfo.FileName.StartsWith(Utils.OUR_WINDOWS_STORE_APP_EXEC_PREFIX))
             {
                 var pkgId = start_arg.startInfo.FileName[Utils.OUR_WINDOWS_STORE_APP_EXEC_PREFIX.Length..];
@@ -281,7 +292,7 @@ public class PreservedTabDataService
                 var pkg = manager.FindPackageForUser(string.Empty, pkgId);
                 if (pkg is null)
                     // To do
-                    continue;
+                    return;
                 var allEntries = await pkg.GetAppListEntriesAsync();
                 var entry = allEntries.First();
                 //allEntries.First().LaunchForUserAsync(
@@ -294,8 +305,6 @@ public class PreservedTabDataService
             else
                 start_arg.running = Process.Start(start_arg.startInfo);
         }
-        var maxExtra = starts.items.Max(a => a.ExtraWaitMS) ?? 0;
-        await Task.Delay(3000 + maxExtra);//right now we wait for everything to start to do things in order, may change later
     }
 
     private void ApplyGlobalWindowData(USConfig data, out SavedTabData[]? tabs, out StartingResults starts)

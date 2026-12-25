@@ -2,6 +2,7 @@ using System.IO;
 using System.Runtime.InteropServices;
 using UnitedSets.Configurations;
 using UnitedSets.Helpers;
+using WindowHoster;
 
 namespace UnitedSets.Services;
 
@@ -139,7 +140,12 @@ static class TrayIconService
     static void OpenOrActivate()
     {
         if (UnitedSetsApp.Current.LastActiveWindow is { } w)
+        {
+            // Activate doesn't restore a minimized window
+            if (w.Win32Window.IsMinimizedReliable())
+                w.Win32Window.Restore();
             w.Activate();
+        }
         else
             // no set is open: windows are grouped by dragging them, an empty set window is not useful here
             UnitedSetsApp.Current.OpenSettings();

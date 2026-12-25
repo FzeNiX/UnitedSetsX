@@ -20,7 +20,12 @@ public sealed partial class AddTabPopup
         this.SetForegroundWindow();
         this.CenterOnScreen();
         AppWindow.Move(new PointInt32(AppWindow.Position.X, 80));
-        AppWindow.Closing += (_, _) => LowLevelKeyboard.KeyPressed -= OnKeyPressed;
+        // the popup is reused: closing it (Alt+F4) only hides it, otherwise it could never be shown again
+        AppWindow.Closing += (_, e) =>
+        {
+            e.Cancel = true;
+            this.Hide();
+        };
         SystemBackdrop = new InfiniteSystemBackdrop<MicaController>();
         this.Hide();
     }
@@ -45,7 +50,7 @@ public sealed partial class AddTabPopup
         AppWindow.Move(new PointInt32(AppWindow.Position.X, 80));
         AppWindow.Show();
         while (AppWindow.IsVisible)
-            await Task.Delay(1000);
+            await Task.Delay(50);
     }
 
     [Event(typeof(RoutedEventHandler))]

@@ -16,13 +16,8 @@ namespace UnitedSets.UI.AppWindows;
 
 partial class MainWindow : NativeHelperWindow
 {
-    /// <summary>
-    /// Whether this is the first set window of the app (it restores the previous session, handles the command line...)
-    /// </summary>
-    readonly bool IsFirstSetWindow;
     public MainWindow()
     {
-        IsFirstSetWindow = UnitedSetsApp.Current.SetWindows.Count is 0;
         Tabs.CollectionChanged += OnTabsCollectionChanged;
         UnitedSetsApp.Current.RegisterUnitedSetsWindow(this);
 
@@ -78,9 +73,6 @@ partial class MainWindow : NativeHelperWindow
             ClosingFlyout.CloseRequest += RequestCloseAsync;
             Activated += FirstRun;
             TabBase.OnUpdateStatusLoopComplete += OnDifferentThreadLoop;
-            if (IsFirstSetWindow)
-                // static event: only subscribe once (the handler finds the right window)
-                EmptyCell.ValidDrop += OnDropOverCell;
             WindowMessageMonitor.WindowMessageReceived += OnWindowMessageReceived;
             // Receive HSHELL_FLASH so tabs can show that their window wants attention
             ShellHookMessage = (WindowMessages)Windows.Win32.PInvoke.RegisterWindowMessage("SHELLHOOK");
@@ -112,7 +104,9 @@ partial class MainWindow : NativeHelperWindow
                 ? $"{prefix} {tab.Title} (+{Tabs.Count - 1} Tabs) - "
                 : $"{prefix} {tab.Title} - ";
 
-        Title = $"{prefix}{Constants.AppName}";
+        var title = $"{prefix}{Constants.AppName}";
+        // (called periodically: the title of the selected window changes)
+        if (Title != title) Title = title;
     }
 
     public USConfig Configuration => UnitedSetsApp.Current.Configuration.MainConfiguration;
@@ -134,8 +128,6 @@ partial class MainWindow : NativeHelperWindow
 
         if (Keyboard.IsShiftDown)
             Win32Window.SetAppId($"UnitedSets {Win32Window.Handle}");
-        if (IsFirstSetWindow)
-            UnitedSetsApp.Current.HandleCLICmds();
     }
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private partial void SetupUIThreadLoopTimer(out DispatcherQueueTimer timer)

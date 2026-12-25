@@ -27,11 +27,16 @@ partial class MainWindow
     bool rideAlongMaximize;
     System.Drawing.Point rideAlongStartCursor, rideAlongStartPosition;
     System.Drawing.Size rideAlongStartFrameSize;
+    /// <summary>Where the set window was snapped by <see cref="CheckRideAlongSnap"/>, and its size before that</summary>
+    Rectangle rideAlongSnappedRect;
+    System.Drawing.Size rideAlongUnsnappedSize;
     nint mouseHook;
     LowLevelMouseProc? mouseHookProc;
 
     /// <summary>The tabbed window whose title bar was pressed, with the picture already prepared (0 if none)</summary>
     nint rideAlongPrepared;
+    /// <summary>Incremented for each drag, to tell a drag from the next one of the same window</summary>
+    int rideAlongId;
 
     /// <summary>
     /// The mouse button was pressed on a tabbed window's title bar (see <see cref="RegisteredWindow.UserMoveStarting"/>).
@@ -80,6 +85,7 @@ partial class MainWindow
         try
         {
             rideAlongWindow = hwnd;
+            rideAlongId++;
             rideAlongEndedWindow = 0;
             rideAlongMaximize = false;
             rideAlongStartFrameSize = GetFrameBounds(hwnd)?.Size ?? default;
@@ -94,7 +100,19 @@ partial class MainWindow
                 PrepareHostDrag();
             if (IsZoomed(Win32Window.Handle))
                 // like dragging a maximized window by its title bar: it is restored under the mouse
-                RestoreUnderMouse(startCursor);
+                RestoreUnderMouse(startCursor, () =>
+                {
+                    if (AppWindow.Presenter is Microsoft.UI.Windowing.OverlappedPresenter presenter)
+                        presenter.Restore();
+                });
+            else if (!rideAlongSnappedRect.IsEmpty && GetWindowRectangle() == rideAlongSnappedRect)
+                // dragged out of the snapped position: back to its size before, like any window
+                RestoreUnderMouse(startCursor, () => Windows.Win32.PInvoke.SetWindowPos(new(Win32Window.Handle), default,
+                    0, 0, rideAlongUnsnappedSize.Width, rideAlongUnsnappedSize.Height,
+                    Windows.Win32.UI.WindowsAndMessaging.SET_WINDOW_POS_FLAGS.SWP_NOMOVE |
+                    Windows.Win32.UI.WindowsAndMessaging.SET_WINDOW_POS_FLAGS.SWP_NOZORDER |
+                    Windows.Win32.UI.WindowsAndMessaging.SET_WINDOW_POS_FLAGS.SWP_NOACTIVATE));
+            rideAlongSnappedRect = default;
             rideAlongStartCursor = startCursor;
             rideAlongStartPosition = GetWindowRectangle().Location;
             mouseHookProc ??= OnLowLevelMouse;
@@ -108,12 +126,11 @@ partial class MainWindow
         }
     }
 
-    void RestoreUnderMouse(System.Drawing.Point cursor)
+    void RestoreUnderMouse(System.Drawing.Point cursor, Action restore)
     {
         var before = GetWindowRectangle();
         var beforeFrame = GetFrameBounds(Win32Window.Handle) ?? before;
-        if (AppWindow.Presenter is Microsoft.UI.Windowing.OverlappedPresenter presenter)
-            presenter.Restore();
+        restore();
         var after = GetWindowRectangle();
         var afterFrame = GetFrameBounds(Win32Window.Handle) ?? after;
         if (before.Width <= 0 || after == before) return;
@@ -149,12 +166,14 @@ partial class MainWindow
                     }
                     // the end of the drag is normally reported by the application's window; in case it isn't
                     var window = rideAlongWindow;
+                    var id = rideAlongId;
                     var timer = DispatcherQueue.CreateTimer();
                     timer.Interval = TimeSpan.FromMilliseconds(500);
                     timer.IsRepeating = false;
                     timer.Tick += (_, _) =>
                     {
-                        if (rideAlongWindow == window)
+                        // (not if the user is already dragging it again)
+                        if (rideAlongWindow == window && rideAlongId == id)
                             EndRideAlong(window);
                     };
                     timer.Start();
@@ -183,7 +202,16 @@ partial class MainWindow
     /// <summary>
     /// The drag of the tabbed window ended (see <see cref="RegisteredWindow.HostDragEnded"/>)
     /// </summary>
-    internal void EndRideAlong(RegisteredWindow window) => EndRideAlong(window.Window.Handle);
+    internal void EndRideAlong(RegisteredWindow window)
+    {
+        var hwnd = window.Window.Handle;
+        if (rideAlongWindow == hwnd)
+            EndRideAlong(hwnd);
+        else
+            // The set did not follow this drag (e.g. it started while the previous one was still ending): the
+            // application moved its window out of place, and nothing else would put it back.
+            RegisteredWindowController.RefreshHost(Win32Window.Handle);
+    }
 
     void EndRideAlong(nint hwnd)
     {
@@ -244,6 +272,8 @@ partial class MainWindow
             frame.Left - left, frame.Top - top, frame.Width + left + right, frame.Height + top + bottom,
             Windows.Win32.UI.WindowsAndMessaging.SET_WINDOW_POS_FLAGS.SWP_NOZORDER |
             Windows.Win32.UI.WindowsAndMessaging.SET_WINDOW_POS_FLAGS.SWP_NOACTIVATE);
+        rideAlongUnsnappedSize = rect.Size;
+        rideAlongSnappedRect = GetWindowRectangle();
         return true;
     }
 
